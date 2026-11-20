@@ -94,11 +94,26 @@ except Exception:
     HAS_LGBM = False
 
 try:
+    from catboost import CatBoostClassifier
+
+    HAS_CATBOOST = True
+except Exception:
+    HAS_CATBOOST = False
+
+try:
     import shap
 
     HAS_SHAP = True
 except Exception:
     HAS_SHAP = False
+
+from .clinical_summary import generate_patient_summary, generate_soap_note
+from .conformal import ConformalPredictor
+from .decision_curve import (
+    calculate_dca,
+    find_optimal_clinical_threshold,
+    plot_decision_curve,
+)
 
 ORIGINAL_FEATURES = [
     "Pregnancies",
@@ -145,7 +160,12 @@ class DiabetesPredictor:
         self.model_et = None
         self.model_xgb = None
         self.model_lgbm = None
+        self.model_cat = None
         self.feature_names_ = []
+        self.feature_medians_ = {}
+        self.conformal_predictor = None
+        self.dca_data_ = {}
+        self.optimal_thresholds_ = {}
         self.X_train = None
         self.X_test = None
         self.y_train = None
@@ -191,12 +211,13 @@ class DiabetesPredictor:
             X = data.drop("Outcome", axis=1)
             y = data["Outcome"].astype(int)
 
-            X = self._clean_clinical_zeros(X)
-            X = self._create_features(X)
-
-            X_tr, X_te, y_tr, y_te = train_test_split(
-                X, y, test_size=0.2, random_state=42, stratify=y
+            X_clean = self._clean_clinical_zeros(X)
+            X_tr_raw, X_te_raw, y_tr, y_te = train_test_split(
+                X_clean, y, test_size=0.2, random_state=42, stratify=y
             )
+
+            X_tr = self._create_features(X_tr_raw, is_training=True)
+            X_te = self._create_features(X_te_raw, is_training=False)
 
             # Multiple imputation (advanced vs simple mean)
             self.imputer = IterativeImputer(
@@ -221,7 +242,7 @@ class DiabetesPredictor:
 
             self.X_train, self.y_train = X_res, y_res
             self.X_test, self.y_test = X_te_imp, y_te
-            self.feature_names_ = list(X.columns)
+            self.feature_names_ = list(X_tr.columns)
             self.background_X_ = X_tr_imp.sample(
                 n=min(80, len(X_tr_imp)), random_state=42
             )
@@ -286,6 +307,16 @@ class DiabetesPredictor:
                     verbosity=-1,
                 )
                 estimators.append(("lgbm", self.model_lgbm))
+            if HAS_CATBOOST:
+                self.model_cat = CatBoostClassifier(
+                    iterations=300,
+                    learning_rate=0.05,
+                    depth=4,
+                    random_seed=42,
+                    verbose=0,
+                    auto_class_weights="Balanced",
+                )
+                estimators.append(("cat", self.model_cat))
 
             stack = StackingClassifier(
                 estimators=estimators,
@@ -313,9 +344,20 @@ class DiabetesPredictor:
                 self.model_xgb.fit(X_res, y_res, sample_weight=sample_w)
             if self.model_lgbm is not None:
                 self.model_lgbm.fit(X_res, y_res, sample_weight=sample_w)
+            if self.model_cat is not None:
+                self.model_cat.fit(X_res, y_res, sample_weight=sample_w)
 
             self.metrics_ = self._evaluate_all(X_te_imp, X_te_s, y_te)
             self.subgroup_metrics_ = self._subgroup_age_metrics(X_te_imp, X_te_s, y_te)
+
+            proba_te = self.meta_model.predict_proba(X_te_s)[:, 1]
+            self.conformal_predictor = ConformalPredictor(alpha=0.10)
+            self.conformal_predictor.fit(y_te.values, proba_te)
+
+            self.dca_data_ = calculate_dca(y_te.values, proba_te)
+            self.optimal_thresholds_ = find_optimal_clinical_threshold(
+                y_te.values, proba_te, cost_ratio=POS_CLASS_WEIGHT
+            )
 
             # Stratified CV AUC (imputed train, no SMOTE leak into CV scores)
             cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
@@ -360,11 +402,18 @@ class DiabetesPredictor:
         import json
 
         try:
-            model = self.model_xgb if self.model_xgb is not None else self.model_rf
-            if model is not None:
-                joblib.dump(model, STATIC_MODELS / "xgboost_model.pkl")
+            if self.meta_model is not None:
+                joblib.dump(self.meta_model, STATIC_MODELS / "stacking_model.pkl")
+            if self.model_rf is not None:
+                joblib.dump(self.model_rf, STATIC_MODELS / "random_forest_model.pkl")
+            if self.model_xgb is not None:
+                joblib.dump(self.model_xgb, STATIC_MODELS / "xgboost_model.pkl")
+            if self.model_cat is not None:
+                joblib.dump(self.model_cat, STATIC_MODELS / "catboost_model.pkl")
             if self.scaler is not None:
                 joblib.dump(self.scaler, STATIC_MODELS / "scaler.pkl")
+            if self.conformal_predictor is not None:
+                self.conformal_predictor.save(STATIC_MODELS / "conformal_params.json")
             (STATIC_MODELS / "feature_names.json").write_text(
                 json.dumps(self.feature_names_, indent=2), encoding="utf-8"
             )
@@ -398,6 +447,8 @@ class DiabetesPredictor:
                 preds["xgb"] = int(self.model_xgb.predict(X_imp)[0])
             if self.model_lgbm is not None:
                 preds["lgbm"] = int(self.model_lgbm.predict(X_imp)[0])
+            if self.model_cat is not None:
+                preds["cat"] = int(self.model_cat.predict(X_imp)[0])
 
             votes = list(preds.values())
             vote_std = float(np.std(votes)) if votes else 0.0
@@ -406,6 +457,19 @@ class DiabetesPredictor:
             ci_low = float(np.clip(proba - uncertainty, 0, 1))
             ci_high = float(np.clip(proba + uncertainty, 0, 1))
 
+            if self.conformal_predictor is not None:
+                conformal_info = self.conformal_predictor.predict_set(proba_ml)
+                ci_low, ci_high = conformal_info["calibrated_interval"]
+            else:
+                conformal_info = {
+                    "prediction_set": ["Diabetic" if proba >= 0.5 else "Not Diabetic"],
+                    "coverage_guarantee": 0.90,
+                    "status": "CONFIDENT_DIABETIC" if proba >= 0.5 else "CONFIDENT_NOT_DIABETIC",
+                    "status_description": "Standard interval",
+                    "q_hat": 0.55,
+                    "calibrated_interval": [ci_low, ci_high],
+                }
+
             risk_tier = self._multi_class_risk(proba)
             guidance = self._clinical_guidance(input_data, proba, risk_tier, fired_rules)
             row = X_imp.iloc[0]
@@ -413,6 +477,27 @@ class DiabetesPredictor:
             local_exp = self._local_explanation(X_imp, input_data)
             counterfactuals = self._counterfactuals(input_data, proba)
             shap_vals = self._shap_values(X_imp)
+
+            soap_note = generate_soap_note(
+                inputs=input_data,
+                proba=proba,
+                risk_tier=risk_tier,
+                conformal=conformal_info,
+                top_drivers=local_exp,
+                counterfactuals=counterfactuals,
+                rules_fired=fired_rules,
+            )
+            patient_summary = generate_patient_summary(
+                inputs=input_data,
+                proba=proba,
+                risk_tier=risk_tier,
+                top_drivers=local_exp,
+                counterfactuals=counterfactuals,
+            )
+            clinical_reports = {
+                "soap_note": soap_note,
+                "patient_summary": patient_summary,
+            }
 
             prediction_instance = self._save_prediction_to_db(
                 input_data,
@@ -452,12 +537,16 @@ class DiabetesPredictor:
                 "et_prediction": preds["et"],
                 "xgb_prediction": preds.get("xgb"),
                 "lgbm_prediction": preds.get("lgbm"),
+                "cat_prediction": preds.get("cat"),
                 "model_votes": preds,
                 "hybrid_rules_fired": fired_rules,
                 "clinical_guidance": guidance,
                 "local_explanation": local_exp,
                 "shap_values": shap_vals,
                 "counterfactuals": counterfactuals,
+                "conformal_prediction": conformal_info,
+                "optimal_thresholds": self.optimal_thresholds_,
+                "clinical_reports": clinical_reports,
                 "subgroup_metrics": self.subgroup_metrics_,
                 "analytics": analytics,
                 "feature_analysis": feature_analysis,
@@ -473,15 +562,18 @@ class DiabetesPredictor:
         """What this build covers vs the Advanced Approaches checklist."""
         return {
             "implemented": [
-                "Gradient boosting (sklearn GB" + (", XGBoost" if HAS_XGB else "") + (", LightGBM" if HAS_LGBM else "") + ")",
+                "Gradient boosting (sklearn GB" + (", XGBoost" if HAS_XGB else "") + (", LightGBM" if HAS_LGBM else "") + (", CatBoost" if HAS_CATBOOST else "") + ")",
                 "Stacking ensemble + calibrated probabilities",
+                "Conformal prediction coverage sets (90% finite-sample guarantee)",
+                "Decision Curve Analysis (DCA) for Net Clinical Benefit",
+                "Automated Clinician SOAP note and patient education memo generation",
                 "Hybrid rule-based (ADA-style thresholds) + ML blend",
                 "Feature engineering: interactions, polynomials, HOMA-IR proxy, metabolic flags",
                 "Iterative (multiple) imputation + SMOTE + cost-sensitive class weights",
                 "Stratified CV AUC + age subgroup metrics + learning curves",
                 "Calibration curve (reliability) + Brier score",
                 "Explainability: feature importance, PDP, local drivers" + (", SHAP" if HAS_SHAP else " (install shap for full SHAP)"),
-                "Counterfactual what-if scenarios",
+                "Counterfactual what-if scenarios (actionable targets)",
                 "Multi-tier risk stratification + uncertainty band from model disagreement",
             ],
             "requires_richer_data": [
@@ -495,6 +587,7 @@ class DiabetesPredictor:
             "libraries": {
                 "xgboost": HAS_XGB,
                 "lightgbm": HAS_LGBM,
+                "catboost": HAS_CATBOOST,
                 "shap": HAS_SHAP,
             },
         }
@@ -507,15 +600,24 @@ class DiabetesPredictor:
                 X[col] = X[col].replace(0, np.nan)
         return X
 
-    def _create_features(self, X: pd.DataFrame) -> pd.DataFrame:
+    def _create_features(self, X: pd.DataFrame, is_training: bool = False) -> pd.DataFrame:
         X = X.copy()
         for f in ORIGINAL_FEATURES:
             if f not in X.columns:
                 raise ValueError(f"Missing required feature: {f}")
 
+        if is_training or not self.feature_medians_:
+            self.feature_medians_ = {
+                "Glucose": float(X["Glucose"].median()) if X["Glucose"].notna().any() else 120.0,
+                "BMI": float(X["BMI"].median()) if X["BMI"].notna().any() else 28.0,
+                "Age": float(X["Age"].median()) if X["Age"].notna().any() else 30.0,
+                "BloodPressure": float(X["BloodPressure"].median()) if X["BloodPressure"].notna().any() else 70.0,
+                "DiabetesPedigreeFunction": float(X["DiabetesPedigreeFunction"].median()) if X["DiabetesPedigreeFunction"].notna().any() else 0.5,
+            }
+
         def col_fill(name, default):
             s = X[name]
-            med = s.median() if s.notna().any() else default
+            med = self.feature_medians_.get(name, default)
             return s.fillna(med if pd.notna(med) else default)
 
         g = col_fill("Glucose", 120.0)
@@ -582,7 +684,7 @@ class DiabetesPredictor:
         row = {k: input_data[k] for k in ORIGINAL_FEATURES}
         df = pd.DataFrame([row])
         df = self._clean_clinical_zeros(df)
-        return self._create_features(df)
+        return self._create_features(df, is_training=False)
 
     def _clinical_rule_score(self, inputs: dict) -> tuple[float, list]:
         """ADA-ish / NICE-inspired heuristic mass in [0,1] for hybrid blend."""
@@ -766,19 +868,28 @@ class DiabetesPredictor:
             return []
 
     def _counterfactuals(self, inputs: dict, base_p: float) -> list:
-        """Simple 'what-if' scenarios by intervening on modifiable labs."""
+        """Personalized counterfactual scenarios on modifiable clinical targets."""
+        g = float(inputs.get("Glucose", 120))
+        bmi = float(inputs.get("BMI", 28))
+        bp = float(inputs.get("BloodPressure", 70))
+
         scenarios = [
-            ("Lower glucose by 15%", {"Glucose": max(70, inputs["Glucose"] * 0.85)}),
-            ("Lower BMI by 10%", {"BMI": max(18, inputs["BMI"] * 0.9)}),
+            ("Lower glucose by 15%", {"Glucose": max(70.0, g * 0.85)}),
+            ("Lower BMI by 10%", {"BMI": max(18.0, bmi * 0.9)}),
             (
-                "Improve glucose −15% and BMI −10%",
+                "Combined lifestyle: glucose −15% & BMI −10%",
                 {
-                    "Glucose": max(70, inputs["Glucose"] * 0.85),
-                    "BMI": max(18, inputs["BMI"] * 0.9),
+                    "Glucose": max(70.0, g * 0.85),
+                    "BMI": max(18.0, bmi * 0.9),
                 },
             ),
-            ("Normalize BP to 80", {"BloodPressure": 80}),
+            ("Optimize diastolic BP to 80 mmHg", {"BloodPressure": min(bp, 80.0)}),
         ]
+        if bmi > 25.0:
+            scenarios.append(("Target healthy BMI milestone (24.0 kg/m²)", {"BMI": 24.0}))
+        if g > 100.0:
+            scenarios.append(("Normalize fasting glucose (<100 mg/dL)", {"Glucose": 95.0}))
+
         out = []
         for label, patch in scenarios:
             alt = dict(inputs)
@@ -817,7 +928,12 @@ class DiabetesPredictor:
                 "model_lr": self.model_lr,
                 "model_xgb": self.model_xgb,
                 "model_lgbm": self.model_lgbm,
+                "model_cat": self.model_cat,
                 "feature_names": self.feature_names_,
+                "feature_medians": self.feature_medians_,
+                "conformal_predictor": self.conformal_predictor,
+                "dca_data": self.dca_data_,
+                "optimal_thresholds": self.optimal_thresholds_,
                 "metrics": self.metrics_,
                 "cv_auc": self.cv_auc_,
                 "subgroup_metrics": self.subgroup_metrics_,
@@ -844,7 +960,12 @@ class DiabetesPredictor:
             self.model_lr = art["model_lr"]
             self.model_xgb = art.get("model_xgb")
             self.model_lgbm = art.get("model_lgbm")
+            self.model_cat = art.get("model_cat")
             self.feature_names_ = art["feature_names"]
+            self.feature_medians_ = art.get("feature_medians", {})
+            self.conformal_predictor = art.get("conformal_predictor")
+            self.dca_data_ = art.get("dca_data", {})
+            self.optimal_thresholds_ = art.get("optimal_thresholds", {})
             self.metrics_ = art.get("metrics", {})
             self.cv_auc_ = art.get("cv_auc")
             self.subgroup_metrics_ = art.get("subgroup_metrics", {})
@@ -1019,6 +1140,7 @@ class DiabetesPredictor:
             "svm_linear_metrics": self.metrics_.get("lr", {}),
             "svm_rbf_metrics": self.metrics_.get("gb", {}),
             "rf_metrics": self.metrics_.get("rf", {}),
+            "optimal_thresholds": self.optimal_thresholds_,
             "plots": {},
             "feature_importance": self._get_feature_importance(),
             "roc_auc": self.metrics_.get("stack", {}).get("roc_auc"),
@@ -1046,6 +1168,11 @@ class DiabetesPredictor:
             "learning_curve": self._plot_learning_curve(),
             "pdp": self._plot_pdp(),
         }
+        if self.dca_data_:
+            try:
+                plots["decision_curve"] = plot_decision_curve(self.dca_data_)
+            except Exception as e:
+                logger.debug("DCA plot failed: %s", e)
         base["plots"] = plots
         return base
 

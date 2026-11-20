@@ -104,6 +104,9 @@ class PredictView(APIView):
                 "counterfactuals": result.get("counterfactuals"),
                 "feature_analysis": result.get("feature_analysis"),
                 "techniques": result.get("techniques"),
+                "conformal_prediction": result.get("conformal_prediction"),
+                "optimal_thresholds": result.get("optimal_thresholds"),
+                "clinical_reports": result.get("clinical_reports"),
                 "screening": screening,
                 "sex": sex,
                 "dataset_note": DATASET_NOTE,
@@ -116,6 +119,7 @@ class PredictView(APIView):
                     ),
                     "roc_auc": result.get("analytics", {}).get("roc_auc"),
                     "cv_auc": result.get("analytics", {}).get("cv_auc"),
+                    "optimal_thresholds": result.get("analytics", {}).get("optimal_thresholds"),
                     "plots": result.get("analytics", {}).get("plots", {}),
                     "subgroup_metrics": result.get("analytics", {}).get(
                         "subgroup_metrics", {}

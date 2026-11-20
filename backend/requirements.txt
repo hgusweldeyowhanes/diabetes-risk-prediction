@@ -15,7 +15,11 @@ whitenoise>=6.5
 psycopg2-binary>=2.9
 pytest>=7.0
 pytest-django>=4.5
-# Optional — pipeline degrades without them
+scipy>=1.11
+# Modern Gradient Boosters & XAI
 xgboost>=2.0; platform_system != "Windows" or python_version < "3.13"
+# Optional advanced libraries — pipeline auto-detects and uses when present:
 # lightgbm>=4.0
+# catboost>=1.2
 # shap>=0.44
+# mapie>=0.8
