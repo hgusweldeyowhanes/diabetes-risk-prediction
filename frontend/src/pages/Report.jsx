@@ -31,6 +31,19 @@ export default function Report() {
       setError('')
       if (predictionId) {
         if (!user) {
+          try {
+            const raw = sessionStorage.getItem('last_prediction')
+            const parsed = raw ? JSON.parse(raw) : null
+            if (parsed && String(parsed.prediction_id) === String(predictionId)) {
+              if (!cancelled) {
+                setResult(parsed)
+                setMeta({ created_at: parsed.created_at })
+              }
+              return
+            }
+          } catch {
+            /* fall through to the sign-in message */
+          }
           setError(t('reportNeedsLogin'))
           return
         }

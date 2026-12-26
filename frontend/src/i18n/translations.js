@@ -80,6 +80,7 @@ export const DICTS = {
     probability: 'Probability',
     delta: 'Delta',
     tier: 'Tier',
+    labFlags: 'Lab screening flags',
     checklist: 'FINDRISC-style checklist',
     checklistNote:
       'Age, BMI, waist, activity, and family history. Not the same as the lab model.',

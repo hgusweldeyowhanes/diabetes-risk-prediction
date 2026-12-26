@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from ml.clinical_screen import findrisc_screen
+from ml.clinical_screen import findrisc_screen, ogtt_lab_flags
 from ml.model_loader import get_predictor
 from patients.models import Patient
 
@@ -61,10 +61,20 @@ class PredictView(APIView):
 
         patient = None
         patient_id = data.get("patient_id")
-        if patient_id and request.user.is_authenticated:
+        if patient_id:
+            if not request.user.is_authenticated:
+                return Response(
+                    {"detail": "Sign in to link this assessment to a patient."},
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
             patient = Patient.objects.filter(
                 pk=patient_id, created_by=request.user
             ).first()
+            if patient is None:
+                return Response(
+                    {"detail": "Patient not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
 
         result = predictor.predict(input_data, request=request, patient=patient)
         if "error" in result:
@@ -108,6 +118,11 @@ class PredictView(APIView):
                 "optimal_thresholds": result.get("optimal_thresholds"),
                 "clinical_reports": result.get("clinical_reports"),
                 "screening": screening,
+                "lab_flags": ogtt_lab_flags(
+                    glucose=data["glucose"],
+                    blood_pressure=data["blood_pressure"],
+                    bmi=data["bmi"],
+                ),
                 "sex": sex,
                 "dataset_note": DATASET_NOTE,
                 "analytics": {

@@ -110,6 +110,30 @@ def test_predict_links_patient(client, users):
     pred = Prediction.objects.get(pk=pred_id)
     assert pred.patient_id == patient.id
     assert pred.user_id == owner.id
+    assert res.data["lab_flags"]
+    assert any("140–199" in flag for flag in res.data["lab_flags"])
+
+
+@pytest.mark.django_db
+def test_predict_rejects_foreign_or_anonymous_patient(client, users):
+    owner, other = users
+    patient = Patient.objects.create(created_by=owner, first_name="Owner", last_name="Only")
+    body = {
+        "pregnancies": 1,
+        "glucose": 148,
+        "blood_pressure": 72,
+        "skin_thickness": 35,
+        "insulin": 0,
+        "bmi": 33.6,
+        "diabetes_pedigree_function": 0.627,
+        "age": 50,
+        "patient_id": patient.id,
+    }
+    anonymous = client.post("/api/v1/predictions/run/", body, format="json")
+    assert anonymous.status_code == 401
+    client.force_authenticate(user=other)
+    foreign = client.post("/api/v1/predictions/run/", body, format="json")
+    assert foreign.status_code == 404
 
 
 @pytest.mark.django_db

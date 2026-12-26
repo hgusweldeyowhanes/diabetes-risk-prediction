@@ -31,6 +31,17 @@ export default function RiskDashboard({ result }) {
         )}
       </div>
 
+      {Array.isArray(result.lab_flags) && result.lab_flags.length > 0 && (
+        <div className="screen-card">
+          <h3>{t('labFlags')}</h3>
+          <ul>
+            {result.lab_flags.map((flag) => (
+              <li key={flag}>{flag}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {screen && (
         <div className="screen-card">
           <h3>{t('checklist')}</h3>
