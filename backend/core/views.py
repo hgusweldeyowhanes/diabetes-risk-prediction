@@ -10,12 +10,13 @@ from ml.model_loader import get_predictor
 def health(request):
     predictor = get_predictor()
     if not predictor.is_trained:
-        # Fast path when artifacts already exist on disk
-        predictor.load_and_train(force_retrain=False)
+        predictor.load_artifacts()
+    ready = bool(predictor.is_trained)
     return Response(
         {
-            "status": "ok",
+            "status": "ok" if ready else "degraded",
             "service": "diabetes-risk-prediction",
-            "model_ready": bool(predictor.is_trained),
-        }
+            "model_ready": ready,
+        },
+        status=200 if ready else 503,
     )
