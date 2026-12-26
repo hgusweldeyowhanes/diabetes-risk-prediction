@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api/v1'
+const API_BASE = import.meta.env.VITE_API_URL || '/api/v1'
 
 let authToken = localStorage.getItem('gp_token') || ''
 
@@ -6,14 +6,46 @@ export function setToken(token) {
   authToken = token || ''
 }
 
-async function request(path, options = {}) {
+function apiUrl(path) {
+  if (/^https?:\/\//i.test(path)) return path
+  return `${API_BASE}${path}`
+}
+
+async function refreshAccess() {
+  const refresh = localStorage.getItem('gp_refresh')
+  if (!refresh) return null
+  const res = await fetch(apiUrl('/auth/token/refresh/'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refresh }),
+  })
+  if (!res.ok) {
+    setToken('')
+    localStorage.removeItem('gp_token')
+    localStorage.removeItem('gp_refresh')
+    return null
+  }
+  const data = await res.json()
+  if (data.access) {
+    localStorage.setItem('gp_token', data.access)
+    setToken(data.access)
+  }
+  if (data.refresh) localStorage.setItem('gp_refresh', data.refresh)
+  return data.access || null
+}
+
+async function request(path, options = {}, retried = false) {
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {}),
   }
   if (authToken) headers.Authorization = `Bearer ${authToken}`
 
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers })
+  const res = await fetch(apiUrl(path), { ...options, headers })
+  if (res.status === 401 && !retried && localStorage.getItem('gp_refresh')) {
+    const next = await refreshAccess()
+    if (next) return request(path, options, true)
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const raw = data.detail || data.error || data.message || data.username || res.statusText
@@ -29,6 +61,17 @@ function rows(data) {
   return []
 }
 
+async function allRows(path) {
+  const collected = []
+  let next = path
+  while (next) {
+    const data = await request(next)
+    collected.push(...rows(data))
+    next = data && data.next ? data.next : null
+  }
+  return collected
+}
+
 function query(params = {}) {
   const search = new URLSearchParams()
   Object.entries(params).forEach(([key, value]) => {
@@ -39,13 +82,20 @@ function query(params = {}) {
 }
 
 export const api = {
-  health: () => request('/health/'),
+  health: async () => {
+    const res = await fetch(apiUrl('/health/'))
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok && res.status !== 503) {
+      throw new Error(data.detail || data.error || res.statusText || 'Health check failed')
+    }
+    return data
+  },
   predict: (body) =>
     request('/predictions/run/', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  history: (filters = {}) => request(`/predictions/history/${query(filters)}`).then(rows),
+  history: (filters = {}) => allRows(`/predictions/history/${query(filters)}`),
   historyDetail: (id) => request(`/predictions/history/${id}/`),
   historyTrend: (filters = {}) => request(`/predictions/history/trend/${query(filters)}`),
   activeModel: () => request('/predictions/models/active/'),
@@ -60,7 +110,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
-  listPatients: () => request('/patients/').then(rows),
+  listPatients: () => allRows('/patients/'),
   getPatient: (id) => request(`/patients/${id}/`),
   createPatient: (body) =>
     request('/patients/', {
