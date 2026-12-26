@@ -36,10 +36,10 @@ def generate_soap_note(
 
     # Objective
     flags = []
-    if g >= 126:
-        flags.append("Elevated fasting/challenge glucose in diagnostic range (≥126 mg/dL)")
-    elif g >= 100:
-        flags.append("Impaired fasting/challenge glucose in prediabetes range (100–125 mg/dL)")
+    if g >= 200:
+        flags.append("2-hour OGTT glucose in the diabetes range (≥200 mg/dL)")
+    elif g >= 140:
+        flags.append("2-hour OGTT glucose in the prediabetes range (140–199 mg/dL)")
 
     if bmi >= 30:
         flags.append(f"Class I+ Obesity (BMI {bmi:.1f} kg/m²)")
@@ -73,10 +73,10 @@ def generate_soap_note(
 
     # Plan
     plan_steps = []
-    if g >= 126:
-        plan_steps.append("1. Order formal laboratory venous fasting plasma glucose (FPG) and HbA1c to confirm ADA diagnostic status.")
-    elif g >= 100:
-        plan_steps.append("1. Schedule annual HbA1c surveillance; initiate lifestyle intervention (Diabetes Prevention Program guidelines).")
+    if g >= 200:
+        plan_steps.append("1. Confirm with a repeat laboratory 2-hour OGTT and HbA1c. Do not treat this screening score as a diagnosis.")
+    elif g >= 140:
+        plan_steps.append("1. Schedule HbA1c surveillance and a prevention plan; the 2-hour OGTT value is in the prediabetes range.")
     else:
         plan_steps.append("1. Routine preventative metabolic screening per age and BMI risk schedule.")
 
