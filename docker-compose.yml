@@ -20,7 +20,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     env_file:
-      - ./backend/.env
+      - path: ./backend/.env
+        required: false
     environment:
       DATABASE_URL: postgres://diabetes:diabetes@db:5432/diabetes
       DEBUG: "True"
