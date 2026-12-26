@@ -36,6 +36,7 @@ class PatientViewSet(viewsets.ModelViewSet):
         patient = self.get_object()
         rows = (
             Prediction.objects.filter(patient=patient, user=request.user)
+            .select_related("patient")
             .order_by("created_at")
         )
         return Response(PredictionSerializer(rows, many=True).data)

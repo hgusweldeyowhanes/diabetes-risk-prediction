@@ -9,6 +9,7 @@ function normalizeHistoryRow(row) {
   return {
     ...row,
     prediction_id: row.id,
+    prediction: row.prediction || (row.prediction_result ? 'Diabetic' : 'Not Diabetic'),
     clinical_guidance: row.clinical_guidance || [],
     local_explanation: row.local_explanation || [],
     counterfactuals: row.counterfactuals || [],
@@ -19,7 +20,7 @@ function normalizeHistoryRow(row) {
 export default function Report() {
   const { predictionId } = useParams()
   const { t } = useI18n()
-  const { user } = useAuth()
+  const { user, ready } = useAuth()
   const [result, setResult] = useState(null)
   const [meta, setMeta] = useState({})
   const [error, setError] = useState('')
@@ -28,6 +29,7 @@ export default function Report() {
     let cancelled = false
 
     async function load() {
+      if (!ready) return
       setError('')
       if (predictionId) {
         if (!user) {
@@ -51,7 +53,7 @@ export default function Report() {
           const row = await api.historyDetail(predictionId)
           if (cancelled) return
           setResult(normalizeHistoryRow(row))
-          setMeta({ created_at: row.created_at })
+          setMeta({ created_at: row.created_at, patientName: row.patient_name })
         } catch (err) {
           if (!cancelled) setError(err.message)
         }
@@ -78,7 +80,9 @@ export default function Report() {
     return () => {
       cancelled = true
     }
-  }, [predictionId, user, t])
+  }, [predictionId, user, ready, t])
+
+  if (predictionId && !ready) return null
 
   return (
     <section className="page report-page">

@@ -6,6 +6,7 @@ import { useI18n } from '../i18n/I18nContext'
 function inputRows(result) {
   const raw = result?.input_data || {}
   const pairs = [
+    ['Sex', result?.sex],
     ['Pregnancies', raw.Pregnancies ?? result?.pregnancies],
     ['Glucose', raw.Glucose ?? result?.glucose],
     ['BloodPressure', raw.BloodPressure ?? result?.blood_pressure],

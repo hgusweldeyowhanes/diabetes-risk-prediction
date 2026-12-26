@@ -8,7 +8,35 @@ export function setToken(token) {
 
 function apiUrl(path) {
   if (/^https?:\/\//i.test(path)) return path
-  return `${API_BASE}${path}`
+  const base = String(API_BASE || '').replace(/\/+$/, '')
+  if (path.startsWith('/')) {
+    if (/^https?:\/\//i.test(base)) return `${new URL(base).origin}${path}`
+    if (path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}?`)) return path
+  }
+  return `${base}${path}`
+}
+
+function nextPage(next) {
+  if (!next) return null
+  try {
+    const parsed = new URL(next, window.location.href)
+    if (/^https?:\/\//i.test(API_BASE)) return parsed.href
+    return `${parsed.pathname}${parsed.search}`
+  } catch {
+    return next
+  }
+}
+
+function errorMessage(data, fallback) {
+  if (!data || typeof data !== 'object') return fallback
+  const direct = data.detail || data.error || data.message
+  if (typeof direct === 'string' && direct) return direct
+  if (Array.isArray(direct) && direct.length) return String(direct[0])
+  for (const value of Object.values(data)) {
+    if (typeof value === 'string' && value) return value
+    if (Array.isArray(value) && value.length) return String(value[0])
+  }
+  return fallback
 }
 
 async function refreshAccess() {
@@ -48,9 +76,7 @@ async function request(path, options = {}, retried = false) {
   }
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
-    const raw = data.detail || data.error || data.message || data.username || res.statusText
-    const msg = Array.isArray(raw) ? raw[0] : raw
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg))
+    throw new Error(errorMessage(data, res.statusText || 'Request failed'))
   }
   return data
 }
@@ -67,7 +93,7 @@ async function allRows(path) {
   while (next) {
     const data = await request(next)
     collected.push(...rows(data))
-    next = data && data.next ? data.next : null
+    next = data && data.next ? nextPage(data.next) : null
   }
   return collected
 }

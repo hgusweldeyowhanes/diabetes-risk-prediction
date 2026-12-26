@@ -1,6 +1,14 @@
 from rest_framework import serializers
 
+from ml.clinical_screen import ogtt_lab_flags
+
 from .models import MLModel, Prediction
+
+DATASET_NOTE = (
+    "The lab model was trained on the Pima Indian Diabetes dataset: adult women, "
+    "2-hour OGTT glucose in mg/dL, and diastolic blood pressure. It is a screening "
+    "aid, not a diagnosis. Men and other groups should treat the score as approximate."
+)
 
 
 class BiomarkerInputSerializer(serializers.Serializer):
@@ -32,11 +40,17 @@ class BiomarkerInputSerializer(serializers.Serializer):
 
 
 class PredictionSerializer(serializers.ModelSerializer):
+    prediction = serializers.SerializerMethodField()
+    lab_flags = serializers.SerializerMethodField()
+    dataset_note = serializers.SerializerMethodField()
+    patient_name = serializers.SerializerMethodField()
+
     class Meta:
         model = Prediction
         fields = (
             "id",
             "patient",
+            "patient_name",
             "pregnancies",
             "glucose",
             "blood_pressure",
@@ -47,6 +61,7 @@ class PredictionSerializer(serializers.ModelSerializer):
             "age",
             "sex",
             "screening",
+            "prediction",
             "prediction_result",
             "probability",
             "risk_level",
@@ -57,9 +72,31 @@ class PredictionSerializer(serializers.ModelSerializer):
             "local_explanation",
             "counterfactuals",
             "feature_analysis",
+            "lab_flags",
+            "dataset_note",
             "created_at",
         )
         read_only_fields = fields
+
+    def get_prediction(self, obj):
+        return "Diabetic" if obj.prediction_result else "Not Diabetic"
+
+    def get_lab_flags(self, obj):
+        return ogtt_lab_flags(
+            glucose=obj.glucose,
+            blood_pressure=obj.blood_pressure,
+            bmi=obj.bmi,
+        )
+
+    def get_dataset_note(self, obj):
+        return DATASET_NOTE
+
+    def get_patient_name(self, obj):
+        patient = obj.patient
+        if patient is None:
+            return None
+        name = f"{patient.first_name or ''} {patient.last_name or ''}".strip()
+        return name or patient.external_id or f"#{patient.id}"
 
 
 class MLModelSerializer(serializers.ModelSerializer):

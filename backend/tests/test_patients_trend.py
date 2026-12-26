@@ -70,6 +70,7 @@ def test_patient_crud_and_annotations(client, users):
     assert preds.status_code == 200
     assert len(preds.data) == 2
     assert preds.data[0]["glucose"] == 150
+    assert preds.data[0]["patient_name"] == "Abebe Kebede"
 
 
 @pytest.mark.django_db
@@ -169,10 +170,16 @@ def test_history_trend_order_and_filter(client, users):
 @pytest.mark.django_db
 def test_history_detail_ownership(client, users):
     owner, other = users
-    pred = _predict(owner)
+    patient = Patient.objects.create(
+        created_by=owner, first_name="Hanna", last_name="Bekele", external_id="C-9"
+    )
+    pred = _predict(owner, patient=patient)
     client.force_authenticate(user=other)
     assert client.get(f"/api/v1/predictions/history/{pred.id}/").status_code == 404
     client.force_authenticate(user=owner)
     res = client.get(f"/api/v1/predictions/history/{pred.id}/")
     assert res.status_code == 200
     assert res.data["id"] == pred.id
+    assert res.data["prediction"] == "Diabetic"
+    assert res.data["patient_name"] == "Hanna Bekele"
+    assert any("140–199" in flag for flag in res.data["lab_flags"])

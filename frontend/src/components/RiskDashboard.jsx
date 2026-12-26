@@ -7,13 +7,14 @@ export default function RiskDashboard({ result }) {
   const risk = result.risk_level || '—'
   const votes = result.model_votes || {}
   const screen = result.screening
+  const elevated = result.prediction === 'Diabetic' || result.prediction_result === true
 
   return (
     <section className="risk-dashboard">
       <div className="risk-hero">
         <p className="eyebrow">{t('scoreEyebrow')}</p>
-        <h2 className={result.prediction === 'Diabetic' ? 'danger' : 'ok'}>
-          {result.prediction === 'Diabetic' ? t('elevated') : t('lower')}
+        <h2 className={elevated ? 'danger' : 'ok'}>
+          {elevated ? t('elevated') : t('lower')}
         </h2>
         <p className="risk-tier">{risk}</p>
         <div className="meter">

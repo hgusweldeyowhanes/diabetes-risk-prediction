@@ -11,18 +11,12 @@ from patients.models import Patient
 from .models import MLModel, Prediction
 from .permissions import CanViewPrediction
 from .serializers import (
+    DATASET_NOTE,
     BiomarkerInputSerializer,
     MLModelSerializer,
     PredictionSerializer,
 )
 from .throttles import PredictAnonThrottle, PredictUserThrottle
-
-DATASET_NOTE = (
-    "The lab model was trained on the Pima Indian Diabetes dataset: adult women, "
-    "2-hour OGTT glucose in mg/dL, and diastolic blood pressure. It is a screening "
-    "aid, not a diagnosis. Men and other groups should treat the score as approximate."
-)
-
 
 class PredictView(APIView):
     """Public predict endpoint (optional auth attaches user/patient)."""
@@ -165,7 +159,7 @@ class PredictionHistoryViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.IsAuthenticated, CanViewPrediction]
 
     def get_queryset(self):
-        qs = Prediction.objects.filter(user=self.request.user)
+        qs = Prediction.objects.filter(user=self.request.user).select_related("patient")
         patient_id = str(self.request.query_params.get("patient_id", "") or "").strip()
         if patient_id.isdigit():
             qs = qs.filter(

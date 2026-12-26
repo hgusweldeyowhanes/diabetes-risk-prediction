@@ -45,6 +45,8 @@ API base: `http://127.0.0.1:8000/api/v1/`
 | GET | `/health/` | Loads a saved model only. `200` when ready, `503` when artifacts are missing |
 | POST | `/auth/register/` | Create user |
 | POST | `/auth/token/` | JWT pair |
+| POST | `/auth/token/refresh/` | Refresh an access token |
+| GET | `/predictions/history/{id}/` | Saved report, including OGTT lab flags and linked patient name |
 | POST | `/predictions/run/` | Biomarker risk score (public) |
 | GET | `/predictions/history/` | Auth user history |
 | CRUD | `/patients/` | Auth patient registry |
