@@ -46,6 +46,31 @@ def _waist_points(waist_cm, sex: str) -> int:
     return 4
 
 
+def ogtt_lab_flags(*, glucose, blood_pressure, bmi) -> list:
+    """Screening flags for the Pima inputs, using 2-hour OGTT glucose cut-points."""
+    flags = []
+    glucose = float(glucose or 0)
+    blood_pressure = float(blood_pressure or 0)
+    bmi = float(bmi or 0)
+    if glucose <= 0:
+        flags.append("Glucose was missing or zero, so the model filled a typical value.")
+    elif glucose >= 200:
+        flags.append("2-hour OGTT glucose is in the diabetes range (≥200 mg/dL).")
+    elif glucose >= 140:
+        flags.append("2-hour OGTT glucose is in the prediabetes range (140–199 mg/dL).")
+    else:
+        flags.append("2-hour OGTT glucose is below the prediabetes range (<140 mg/dL).")
+    if 0 < blood_pressure < 90:
+        flags.append("Diastolic blood pressure is below 90 mmHg.")
+    elif blood_pressure >= 90:
+        flags.append("Diastolic blood pressure is elevated (≥90 mmHg).")
+    if bmi >= 30:
+        flags.append("BMI is in the obesity range (≥30).")
+    elif bmi >= 25:
+        flags.append("BMI is in the overweight range (25–29.9).")
+    return flags
+
+
 def findrisc_screen(
     *,
     age: int,

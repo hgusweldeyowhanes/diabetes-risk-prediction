@@ -7,13 +7,14 @@ export default function RiskDashboard({ result }) {
   const risk = result.risk_level || '—'
   const votes = result.model_votes || {}
   const screen = result.screening
+  const elevated = result.prediction === 'Diabetic' || result.prediction_result === true
 
   return (
     <section className="risk-dashboard">
       <div className="risk-hero">
         <p className="eyebrow">{t('scoreEyebrow')}</p>
-        <h2 className={result.prediction === 'Diabetic' ? 'danger' : 'ok'}>
-          {result.prediction === 'Diabetic' ? t('elevated') : t('lower')}
+        <h2 className={elevated ? 'danger' : 'ok'}>
+          {elevated ? t('elevated') : t('lower')}
         </h2>
         <p className="risk-tier">{risk}</p>
         <div className="meter">
@@ -30,6 +31,17 @@ export default function RiskDashboard({ result }) {
           </p>
         )}
       </div>
+
+      {Array.isArray(result.lab_flags) && result.lab_flags.length > 0 && (
+        <div className="screen-card">
+          <h3>{t('labFlags')}</h3>
+          <ul>
+            {result.lab_flags.map((flag) => (
+              <li key={flag}>{flag}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {screen && (
         <div className="screen-card">

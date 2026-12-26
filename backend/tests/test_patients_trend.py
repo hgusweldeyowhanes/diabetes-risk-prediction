@@ -70,6 +70,7 @@ def test_patient_crud_and_annotations(client, users):
     assert preds.status_code == 200
     assert len(preds.data) == 2
     assert preds.data[0]["glucose"] == 150
+    assert preds.data[0]["patient_name"] == "Abebe Kebede"
 
 
 @pytest.mark.django_db
@@ -110,6 +111,30 @@ def test_predict_links_patient(client, users):
     pred = Prediction.objects.get(pk=pred_id)
     assert pred.patient_id == patient.id
     assert pred.user_id == owner.id
+    assert res.data["lab_flags"]
+    assert any("140–199" in flag for flag in res.data["lab_flags"])
+
+
+@pytest.mark.django_db
+def test_predict_rejects_foreign_or_anonymous_patient(client, users):
+    owner, other = users
+    patient = Patient.objects.create(created_by=owner, first_name="Owner", last_name="Only")
+    body = {
+        "pregnancies": 1,
+        "glucose": 148,
+        "blood_pressure": 72,
+        "skin_thickness": 35,
+        "insulin": 0,
+        "bmi": 33.6,
+        "diabetes_pedigree_function": 0.627,
+        "age": 50,
+        "patient_id": patient.id,
+    }
+    anonymous = client.post("/api/v1/predictions/run/", body, format="json")
+    assert anonymous.status_code == 401
+    client.force_authenticate(user=other)
+    foreign = client.post("/api/v1/predictions/run/", body, format="json")
+    assert foreign.status_code == 404
 
 
 @pytest.mark.django_db
@@ -145,10 +170,16 @@ def test_history_trend_order_and_filter(client, users):
 @pytest.mark.django_db
 def test_history_detail_ownership(client, users):
     owner, other = users
-    pred = _predict(owner)
+    patient = Patient.objects.create(
+        created_by=owner, first_name="Hanna", last_name="Bekele", external_id="C-9"
+    )
+    pred = _predict(owner, patient=patient)
     client.force_authenticate(user=other)
     assert client.get(f"/api/v1/predictions/history/{pred.id}/").status_code == 404
     client.force_authenticate(user=owner)
     res = client.get(f"/api/v1/predictions/history/{pred.id}/")
     assert res.status_code == 200
     assert res.data["id"] == pred.id
+    assert res.data["prediction"] == "Diabetic"
+    assert res.data["patient_name"] == "Hanna Bekele"
+    assert any("140–199" in flag for flag in res.data["lab_flags"])

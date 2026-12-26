@@ -17,15 +17,18 @@ export default function History() {
   const [rows, setRows] = useState([])
   const [trend, setTrend] = useState([])
   const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     if (!user) return
+    setLoading(true)
     Promise.all([api.history(), api.historyTrend()])
       .then(([history, points]) => {
         setRows(Array.isArray(history) ? history : [])
         setTrend(Array.isArray(points) ? points : [])
       })
       .catch((e) => setError(e.message))
+      .finally(() => setLoading(false))
   }, [user])
 
   if (!ready) return null
@@ -37,7 +40,7 @@ export default function History() {
       <p className="lede short">{t('historyLede')}</p>
       {error && <p className="error">{error}</p>}
       <TrendChart points={trend} />
-      {rows.length === 0 ? (
+      {loading ? null : rows.length === 0 ? (
         <p className="muted">
           {t('historyEmpty')} <Link to="/predict">{t('ctaAssess')}</Link>
         </p>

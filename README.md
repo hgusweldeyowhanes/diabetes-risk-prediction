@@ -42,9 +42,11 @@ API base: `http://127.0.0.1:8000/api/v1/`
 
 | Method | Path | Notes |
 |--------|------|--------|
-| GET | `/health/` | Service + model status |
+| GET | `/health/` | Loads a saved model only. `200` when ready, `503` when artifacts are missing |
 | POST | `/auth/register/` | Create user |
 | POST | `/auth/token/` | JWT pair |
+| POST | `/auth/token/refresh/` | Refresh an access token |
+| GET | `/predictions/history/{id}/` | Saved report, including OGTT lab flags and linked patient name |
 | POST | `/predictions/run/` | Biomarker risk score (public) |
 | GET | `/predictions/history/` | Auth user history |
 | CRUD | `/patients/` | Auth patient registry |
@@ -73,7 +75,9 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 — Vite proxies `/api` to the Django server when configured.
+Open http://localhost:5173. The dev client calls `/api/v1`, and Vite proxies `/api` to Django. For a separate API host, set `VITE_API_URL`.
+
+Glucose fields are 2-hour OGTT values. Screening flags use 140 and 200 mg/dL, not fasting cut-points. A guest can open the report for the assessment just completed; older saved reports still require sign-in.
 
 ## Docker
 

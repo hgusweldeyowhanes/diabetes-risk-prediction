@@ -179,21 +179,31 @@ class DiabetesPredictor:
         self.rf_django_model = None
         self.ensemble_model = None
         self.background_X_ = None  # for SHAP / local explain
+        self._analytics_cache = None
 
     # ------------------------------------------------------------------ public
+    def load_artifacts(self) -> bool:
+        """Load a saved model. Never trains, so health checks stay fast."""
+        if self.is_trained:
+            return True
+        if not self._load_from_disk():
+            return False
+        logger.info("Loaded v3 advanced artifact from disk")
+        self.is_trained = True
+        try:
+            self.ensemble_model = MLModel.objects.filter(
+                name__icontains="Stacking Ensemble"
+            ).order_by("-id").first()
+            self.django_model = self.ensemble_model or MLModel.objects.filter(
+                is_active=True
+            ).first()
+        except Exception:
+            self.django_model = None
+        self._analytics_cache = None
+        return True
+
     def load_and_train(self, force_retrain: bool = False) -> bool:
-        if not force_retrain and self._load_from_disk():
-            logger.info("Loaded v3 advanced artifact from disk")
-            self.is_trained = True
-            try:
-                self.ensemble_model = MLModel.objects.filter(
-                    name__icontains="Stacking Ensemble"
-                ).order_by("-id").first()
-                self.django_model = self.ensemble_model or MLModel.objects.filter(
-                    is_active=True
-                ).first()
-            except Exception:
-                self.django_model = None
+        if not force_retrain and self.load_artifacts():
             return True
         try:
             data_path = Path(
@@ -687,7 +697,11 @@ class DiabetesPredictor:
         return self._create_features(df, is_training=False)
 
     def _clinical_rule_score(self, inputs: dict) -> tuple[float, list]:
-        """ADA-ish / NICE-inspired heuristic mass in [0,1] for hybrid blend."""
+        """2-hour OGTT heuristic mass in [0,1] for the hybrid blend.
+
+        Pima glucose is a 2-hour OGTT value, so ADA cut-points are 140 and 200 mg/dL,
+        not the fasting 100 and 126 mg/dL thresholds.
+        """
         g = float(inputs.get("Glucose", 0))
         bmi = float(inputs.get("BMI", 0))
         bp = float(inputs.get("BloodPressure", 0))
@@ -695,12 +709,12 @@ class DiabetesPredictor:
         dpf = float(inputs.get("DiabetesPedigreeFunction", 0))
         score = 0.08
         fired = []
-        if g >= 126:
+        if g >= 200:
             score += 0.45
-            fired.append("Rule: glucose ≥126 (diabetes-range threshold)")
-        elif g >= 100:
+            fired.append("Rule: 2-hour OGTT glucose ≥200 (diabetes-range)")
+        elif g >= 140:
             score += 0.2
-            fired.append("Rule: glucose 100–125 (prediabetes-range)")
+            fired.append("Rule: 2-hour OGTT glucose 140–199 (prediabetes-range)")
         if bmi >= 30:
             score += 0.15
             fired.append("Rule: obesity BMI ≥30")
@@ -716,9 +730,9 @@ class DiabetesPredictor:
         if dpf >= 0.8:
             score += 0.1
             fired.append("Rule: high diabetes pedigree (family-risk proxy)")
-        if g >= 100 and bmi >= 30:
+        if g >= 140 and bmi >= 30:
             score += 0.08
-            fired.append("Rule: metabolic dual flag (glucose + obesity)")
+            fired.append("Rule: metabolic dual flag (OGTT glucose + obesity)")
         return float(np.clip(score, 0, 1)), fired
 
     # ---------------------------------------------------------------- metrics
@@ -807,12 +821,14 @@ class DiabetesPredictor:
         tips = list(fired_rules)
         g = inputs.get("Glucose", 0)
         bmi = inputs.get("BMI", 0)
-        if g >= 126:
+        if g >= 200:
             tips.append(
-                "Confirmatory clinical testing (A1C / OGTT) is recommended — do not self-diagnose."
+                "2-hour OGTT glucose is in the diabetes range (≥200 mg/dL). Confirmatory testing is recommended — do not self-diagnose."
             )
-        elif g >= 100:
-            tips.append("Prediabetes-range glucose: lifestyle change can materially cut risk.")
+        elif g >= 140:
+            tips.append(
+                "2-hour OGTT glucose is in the prediabetes range (140–199 mg/dL). Lifestyle change can materially cut risk."
+            )
         if bmi >= 30:
             tips.append("Obesity range BMI: weight and activity interventions are high-leverage.")
         tips.append(
@@ -887,8 +903,8 @@ class DiabetesPredictor:
         ]
         if bmi > 25.0:
             scenarios.append(("Target healthy BMI milestone (24.0 kg/m²)", {"BMI": 24.0}))
-        if g > 100.0:
-            scenarios.append(("Normalize fasting glucose (<100 mg/dL)", {"Glucose": 95.0}))
+        if g >= 140.0:
+            scenarios.append(("Bring 2-hour OGTT glucose under 140 mg/dL", {"Glucose": 135.0}))
 
         out = []
         for label, patch in scenarios:
@@ -1135,6 +1151,8 @@ class DiabetesPredictor:
         )
 
     def _generate_analytics(self):
+        if self._analytics_cache is not None:
+            return self._analytics_cache
         base = {
             "ensemble_metrics": self.metrics_.get("stack", {}),
             "svm_linear_metrics": self.metrics_.get("lr", {}),
@@ -1165,7 +1183,6 @@ class DiabetesPredictor:
             "performance_comparison": self._plot_performance(),
             "roc_curve": self._plot_roc(X_s),
             "calibration": self._plot_calibration(X_s),
-            "learning_curve": self._plot_learning_curve(),
             "pdp": self._plot_pdp(),
         }
         if self.dca_data_:
@@ -1174,6 +1191,7 @@ class DiabetesPredictor:
             except Exception as e:
                 logger.debug("DCA plot failed: %s", e)
         base["plots"] = plots
+        self._analytics_cache = base
         return base
 
     def _plot_cm(self, cm, title):
