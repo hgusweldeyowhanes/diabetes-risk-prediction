@@ -16,6 +16,8 @@ htmlcov/
 .coverage.*
 ml_artifacts/
 *.joblib
+backend/static/models/*.pkl
+backend/static/models/conformal_params.json
 backend/staticfiles/
 backend/media/
 docker-compose.override.yml

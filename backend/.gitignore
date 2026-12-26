@@ -6,6 +6,8 @@ __pycache__/
 venv/
 ml_artifacts/
 *.joblib
+static/models/*.pkl
+static/models/conformal_params.json
 staticfiles/
 media/
 .coverage
